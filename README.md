@@ -1,24 +1,167 @@
+**English** | [简体中文](README.zh-CN.md)
+
 # HaiJingOS
-HaiJingOS is an Android client for multi-agent decision-making, built on the DeepSeek API. Instead of sending one question to one model, it puts a small council around every request: an orchestrator that owns the final outcome, and three persona modules that are forced to look at the problem from different angles. You talk to the orchestrator; the orchestrator talks to the council. The app is written in plain Java, renders its entire interface programmatically, and ships without Gradle or AndroidX, which keeps it small, readable and easy to modify.
 
-The app has three modes. Standard mode merges the orchestrator's persona and the three module personas into a single system prompt and answers once while embodying all three viewpoints; it costs one request and is best for everyday questions where you want a balanced answer rather than a debate. Dimension mode is a structured deliberation that costs five requests: the orchestrator first writes a brief and reports allocation weights, then the three modules evaluate the same brief in parallel without seeing each other's answers, and finally the orchestrator synthesizes the three replies, names the real disagreements and explains how it resolved them. On a phone this phase runs in landscape, with the brief at the top, a tree connector branching into three live streaming columns, and the synthesis shown back in portrait. Iterate mode is for producing a plan rather than an opinion: the orchestrator drafts a plan, the three modules critique it in parallel and return an explicit stance plus concrete fixes, and if any module disagrees the orchestrator rewrites the plan with the original request and the entire history of previous drafts and critiques; this repeats until all three agree or the round limit or token budget is reached. Every iterative round is four requests, and later revisions can answer each earlier objection explicitly instead of silently re-rolling the dice.
+**Three perspectives, one conclusion.**
+*No construction, no destruction.*
 
-All three modules are fully configurable. Each one has a name, a persona prompt that defines its worldview and what it refuses to do, a model choice between Flash and Pro (deepseek-flash and deepseek-v4-pro), a reasoning effort level mapped to DeepSeek's reasoning_effort from off through low, high and max, and its own web access policy that can follow the global setting or override it. The orchestrator has the same fields plus its own rules. The defaults ship with three deliberately contrasting personas focused on structure, criticism and invention, but they are only starting points, because replacing them with your own is the entire point. Modules are also instructed to end every answer with a small machine-readable tail giving their stance, their vote and a one-line gist, which is how Iterate decides whether a round passed and how the interface shows ballots instead of hoping the prose sounded positive.
+HaiJingOS is an Android client for multi-agent decision-making, built on the DeepSeek API. It does not hand a question to a single model. It places a small council around every request: one orchestrator that owns the outcome, and three persona modules that are forced to look at the problem from different angles. You talk to the orchestrator; the orchestrator talks to the council.
 
-Every request is assembled in three ordered blocks: the behavioral definition first, containing the persona, duties, output contract and allowed tools; the history and materials second, containing user-supplied materials, recent turns and per-round context; and the current request last, containing the new message and any attachments. The order is intentional. Stable behavior comes first, the growing context sits in the middle, and the part that changes every turn is last, where recency helps most. A layout switch can move materials ahead of the persona for comparison, and the app reports the measured prompt_cache_hit_tokens for every call so you can see which arrangement actually caches better on your own traffic. Attachments always travel in the last block, images as downscaled base64 and documents through the Files API, so they never disturb the cacheable prefix.
+The app is written in plain Java, renders its entire interface programmatically, and ships without Gradle or AndroidX — small, readable, and easy to modify.
 
-In Dimension and Iterate you set a total token budget for the whole turn, covering input and output across every request. The app reserves room for the orchestrator's own calls, asks the orchestrator for per-module weights, clamps and normalizes those weights into a sane band, computes each call's max_tokens from the remaining budget with a safety factor, adjusts the final call so the turn lands inside the budget, and reports the budget, the actual usage, the per-stage allocation and the deviation. A calibration factor learned from real usage numbers keeps the character-based estimator from drifting. The goal is a hard cap with a small and visible deviation rather than a vague promise, and a thin bar above the composer shows how much of the budget is gone.
+---
 
-Responses stream over server-sent events. Reasoning tokens and answer tokens are parsed separately, so the thinking process can render live, collapse into a single line when the answer begins, and be reopened on tap. The streaming implementation handles chunk boundaries, keep-alives, CRLF line endings and multi-line data, never renders a JSON null as the word "null", renders bold and inline code as styles while the text is still arriving even when the markers are split across network packets, follows new text frame by frame instead of jumping to the bottom, and pauses that following as soon as you scroll up until you tap the back-to-bottom button. Rate limits and transient server errors are retried with backoff, but only if no content has arrived yet, so a retry never duplicates half an answer.
+## Three modes
 
-Web access uses DeepSeek's server-side search and URL-reading tools. The model decides when to search, the client renders the steps as they happen such as search queries, pages opened and in-page lookups, and turns citations into a source list under the answer. Search and fetch calls carry no tool charge, only tokens. Documents go through the Files API, with PDF, Word and PowerPoint parsed server-side and plain text or spreadsheets uploaded as user data, and the returned file id is referenced in the request. Images are downscaled before being inlined. Attachments are only sent in the turn they belong to, and history keeps a short text placeholder instead of re-uploading them.
+### Standard — one request, three minds
 
-Conversations live in a drawer where you can create, switch, rename, pin, delete or branch from any earlier session. Branching deep-copies the history so two lines can diverge without touching each other. Sessions are auto-titled after the first turn and any conversation can be exported as Markdown through the system file picker. The archive is a local character database holding a personality summary and traits, relationships to other people and a timeline of events; it can be encrypted with AES-256-GCM using a key derived from a passphrase with PBKDF2, re-locks itself after a few minutes in the background, and cannot be read without the passphrase.
+The orchestrator's persona and the three module personas are merged into a single system prompt, and the model answers once while embodying all three viewpoints. Cheapest and fastest; good for everyday questions where you want a balanced answer rather than a debate.
 
-The interface is light by default, with warm off-white surfaces, a pearl input area and graphite buttons, and includes a complete dark theme that inverts the same design tokens. Everything is drawn in code, including custom bottom sheets instead of system dialogs, custom toasts, a three-segment mode switch with a sliding translucent highlight, animated cards and a single shared motion vocabulary with consistent durations and easing curves. The splash screen plays a bundled video, respects silent mode and a splash sound setting, and falls back to the logo if decoding fails. The launcher icon is generated from a user-supplied logo with both legacy densities and a transparent adaptive foreground.
+    user ──▶ [orchestrator + module A + B + C] ──▶ answer
 
-Reliability is treated as a feature: a failed module or synthesis can be retried alone using its cached request body, rate limits and transient errors back off automatically, every uncaught exception is stored locally and shown with a copy button on the next launch instead of closing silently, requests are cancellable and the stop button aborts in-flight connections, session writes are crash-safe, and every JSON field the API can return as null is parsed defensively.
+### Dimension — five requests, visible reasoning
 
-The project is built without Gradle or AndroidX. The APK is assembled by a small shell pipeline that runs javac, then d8 to produce the dex, then aapt to compile the manifest and resources, then zipalign, then apksigner. Only the JDK, aapt and zipalign are required, and the test directory contains JVM unit tests plus an end-to-end harness that runs against a local mock of the API including rate-limit injection and attachment flows.
+    1. orchestrator writes a brief (and allocation weights)
+         │
+         ├─▶ 2. module A ─┐
+         ├─▶ 3. module B  ├─ answered in parallel, three live columns
+         └─▶ 4. module C ─┘
+         │
+    5. orchestrator synthesizes, names disagreements, decides
 
-Current limits are explicit. It targets the DeepSeek API only and has no pluggable providers yet. Vision and document parsing are Flash-only on the platform, so requests carrying attachments are automatically downgraded to Flash. Peak and off-peak pricing is computed from local time, so public holidays are not detected and are treated as weekdays. There is no cloud sync, no accounts and no multi-device state, and because the interface is code-built, deep visual redesigns are code changes rather than XML changes. Planned work includes session search and archiving, a side-by-side comparison view for Dimension, version diffs for Iterate, bookmarks and quoted follow-ups, a relationship graph for the archive, completion notifications and launcher shortcuts for each mode.
+The three modules never see each other's answers, so their opinions stay independent. The synthesis is required to state where they disagreed and why one view won. On a phone this phase runs in landscape: the brief at the top, a tree connector branching into three live columns, then the synthesis back in portrait.
+
+### Iterate — a plan that must pass review
+
+    1. orchestrator drafts a plan
+    2. three modules critique it in parallel (agree / disagree + concrete fixes)
+    3. if any module disagrees, the orchestrator rewrites with
+       original request + every previous draft + every previous critique
+    4. repeat until all three agree, or the round limit / token budget is hit
+
+Every round is four requests. Later revisions see the entire history of drafts and objections, so the model can answer each criticism explicitly instead of re-rolling the dice. A round counter and consumed tokens are shown while it runs.
+
+---
+
+## The modules are yours
+
+| Field | Meaning |
+|---|---|
+| Name | Shown on cards, conversation turns, and vote summaries |
+| Persona prompt | Worldview, what it pays attention to, what it refuses to do |
+| Model | Flash or Pro (deepseek-flash / deepseek-v4-pro) |
+| Reasoning effort | Off / low / high / max, mapped to reasoning_effort |
+| Web access | Follow global, off, search only, or search + read links |
+
+Defaults ship with three deliberately contrasting personas (structure, criticism, invention), but they are only starting points. Modules end every answer with a machine-readable tail:
+
+    Stance: agree | disagree | revise
+    Vote:   for | against | abstain
+    Gist:   one line
+
+That is how Iterate decides whether a round passed, and how the UI shows ballots instead of guessing from prose.
+
+---
+
+## Prompt architecture
+
+    system:
+      1. behavioral definition  ─ persona, duties, output contract, tools
+      2. history and materials  ─ materials, recent turns, per-round context
+    user:
+      3. current request        ─ new message + attachments
+
+The order is intentional. Stable behavior comes first, growing context sits in the middle, and the part that changes every turn is last, where recency helps most. A layout switch can move materials ahead of the persona for comparison, and every call reports its measured prompt_cache_hit_tokens so you can see which arrangement caches better on your traffic. Attachments always travel in block 3, so they never disturb the cacheable prefix.
+
+---
+
+## Token budgets and cost
+
+In Dimension and Iterate you set a total budget for the whole turn (input + output, all requests). The app:
+
+1. reserves room for the orchestrator's own calls
+2. asks the orchestrator for per-module weights
+3. clamps and normalizes those weights into a sane band
+4. computes each call's max_tokens from the remaining budget with a 0.97 safety factor
+5. adjusts the final call so the turn lands inside the budget
+6. reports budget, actual usage, per-stage allocation, and deviation
+
+A calibration factor learned from real usage numbers keeps the estimator from drifting. A thin bar above the composer shows how much of the budget is gone. Cost is computed with official peak/off-peak pricing (weekdays 9–12 and 14–18 are peak); tapping the token counter shows per-stage input, cache hits, output, and currency, plus the session total.
+
+---
+
+## Streaming
+
+- SSE parsing handles chunk boundaries, keep-alives, CRLF, and multi-line data
+- A JSON null is never rendered as the word "null"
+- Bold and inline code render as styles while text is still arriving, even when markers are split across packets
+- New text is followed frame by frame; scrolling up pauses following until you tap back-to-bottom
+- 429 and 5xx responses retry with backoff, but only before any content arrives, so a retry never duplicates half an answer
+
+---
+
+## Search and documents
+
+Web access uses DeepSeek's server-side tools (deepseek_web_search, deepseek_read_url). The model decides when to search; the client shows queries, opened pages, and in-page lookups live, and turns citations into a source list. Search and fetch carry no tool charge, only tokens.
+
+Documents go through the Files API: PDF, Word, and PowerPoint are parsed server-side, plain text and spreadsheets are uploaded as user data, and the returned file id is referenced in the request. Images are downscaled before being inlined. Attachments are sent only in their own turn; history keeps a text placeholder instead of re-uploading.
+
+---
+
+## Sessions and the archive
+
+Conversations live in a drawer: create, switch, rename, pin, delete, or branch from any earlier session. Branching deep-copies the history so two lines can diverge without touching each other. Sessions are auto-titled after the first turn, and any conversation can be exported as Markdown.
+
+The archive is a local character database: personality summary and traits, relationships, and an event timeline. It can be encrypted with AES-256-GCM using a key derived from a passphrase with PBKDF2, re-locks itself after a few minutes in the background, and cannot be read without the passphrase.
+
+---
+
+## Interface
+
+Light by default — warm off-white surfaces, pearl input area, graphite buttons — with a complete dark theme that inverts the same design tokens. Everything is drawn in code: custom bottom sheets instead of system dialogs, custom toasts, a three-segment mode switch with a sliding translucent highlight, animated cards, and a single shared motion vocabulary.
+
+The splash screen plays a bundled video, respects silent mode and a splash sound setting, and falls back to the logo if decoding fails. The launcher icon is generated from a user-supplied logo, with legacy densities and a transparent adaptive foreground.
+
+---
+
+## Reliability
+
+- Per-stage retry: a failed stage re-runs alone using its cached request body
+- Backoff: rate limits and transient errors retry at 1.2s / 3.2s
+- Crash log: uncaught exceptions are stored locally and shown with a copy button on the next launch
+- Cancellable: the stop button aborts in-flight connections
+- Defensive parsing: every field the API may return as null is handled
+
+---
+
+## Build
+
+No Gradle, no AndroidX. The APK is produced by a small shell pipeline:
+
+    javac ─▶ d8 ─▶ aapt (manifest + resources) ─▶ zipalign ─▶ apksigner
+
+Only the JDK, aapt, zipalign, and apksigner are required. tools/ holds the manifest generator and icon assets, build.sh produces a signed APK, and test/ contains JVM unit tests plus an end-to-end harness against a local mock API.
+
+Requirements: Android 7.0 (API 24) or newer, compiled against API 34.
+
+---
+
+## Known limits
+
+- DeepSeek API only; no pluggable providers yet
+- Vision and document parsing are Flash-only on the platform, so requests with attachments downgrade to Flash automatically
+- Peak/off-peak pricing is computed from local time; public holidays are treated as weekdays
+- No cloud sync, accounts, or multi-device state
+- The UI is code-built, so deep visual redesigns are code changes rather than XML changes
+
+---
+
+## Roadmap
+
+Session search and archiving, a side-by-side comparison view for Dimension, version diffs for Iterate, bookmarks and quoted follow-ups, a relationship graph for the archive, completion notifications, and launcher shortcuts for each mode.
+
+---
+
+## License
+
+TBD (MIT or Apache-2.0 recommended).
